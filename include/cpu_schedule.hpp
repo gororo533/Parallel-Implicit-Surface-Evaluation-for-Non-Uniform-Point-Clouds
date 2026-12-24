@@ -13,8 +13,9 @@
 
 namespace imls{
 
-// per-query work that does not depend on c(x) (cell lookups, finish), in candidate-test units;
-// it also keeps empty queries (c = 0) from being free, so the prefix sum is strictly increasing
+// default per-query work that does not depend on c(x) (cell lookups, finish), in candidate-test units;
+// Options::cost_overhead (--cost-overhead) overrides it. Any value >= 1 keeps empty queries (c = 0) from being
+// free, so the prefix sum is strictly increasing
 constexpr long long kQueryOverhead = 16;
 
 // bounds[t] = first k with prefix[k] >= total * t / parts, so every part holds about total / parts work.
@@ -42,12 +43,12 @@ struct CostSchedule{
 // cost(k) returns c(x) of execution position k, one(k) evaluates it
 template<class Cost, class One>
 void cost_static_repetition(int n, int parts, Cost&& cost, One&& one, CostSchedule& s,
-                            double& estimate_ms, double& group_ms, double& evaluate_ms){
+                            double& estimate_ms, double& group_ms, double& evaluate_ms, long long overhead = kQueryOverhead){
     // step 1: estimate the work of every query
     auto t = Clock::now();
 #pragma omp parallel for schedule(static)
     for(int k = 0; k < n; k++)
-        s.work[k] = cost(k) + kQueryOverhead;
+        s.work[k] = cost(k) + overhead;
     estimate_ms = elapsed(t);
 
     // step 2: parallel exclusive prefix sum of the work

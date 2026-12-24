@@ -1,5 +1,6 @@
 // CPU baseline: CSR grid construction, serial and OpenMP query-parallel evaluation
 #include "cpu_schedule.hpp"
+#include "cpu_skip.hpp"
 #include "imls.hpp"
 #include "thread_profile.hpp"
 #include <omp.h>
@@ -88,50 +89,84 @@ Output run_cpu(const std::vector<Point>& pts, const std::vector<Query>& qs, cons
     };
     CostSchedule schedule(o.mode == "omp-cost" ? n : 0, r.actual_threads);
 
-    const auto t0 = Clock::now();
-    for(int rep = -o.warmup; rep < o.repeat; rep++){
-        double estimate_ms = 0, group_ms = 0, evaluate_ms = 0;
-        const auto t = Clock::now();
-        if(o.mode == "serial"){
-            for(int i = 0; i < n; i++)
-                one(i);
-        }
-        else if(o.mode == "omp-static"){
-            // equal query counts per thread, decided before the loop
-#pragma omp parallel for schedule(static)
-            for(int i = 0; i < n; i++)
-                one(i);
-        }
-        else if(o.mode == "omp-dynamic"){
-            // threads take the next chunk when they finish, absorbing uneven c(x)
-#pragma omp parallel for schedule(dynamic, o.chunk)
-            for(int i = 0; i < n; i++)
-                one(i);
-        }
-        else if(o.mode == "omp-guided"){
-            // large chunks first, shrinking towards o.chunk
-#pragma omp parallel for schedule(guided, o.chunk)
-            for(int i = 0; i < n; i++)
-                one(i);
-        }
-        else if(o.mode == "omp-cost"){
-            // contiguous ranges of equal estimated work (cpu_schedule.hpp)
-            cost_static_repetition(n, r.actual_threads, cost, one, schedule, estimate_ms, group_ms, evaluate_ms);
-        }
-        else
-            throw std::runtime_error("invalid CPU mode");
-        const double ms = elapsed(t);
-
-        if(rep >= 0){
-            r.evaluate.push_back(o.mode == "omp-cost" ? evaluate_ms : ms);
-            r.core.push_back(ms);
-            r.estimate.push_back(estimate_ms);
-            r.group.push_back(group_ms);
-        }
+    // --skip-empty cell: support table built once, outside core timing (counted in structure like G's index)
+    const bool skip_empty = o.skip_empty == "cell";
+    SkipTable skip;
+    if(skip_empty){
+        const auto ts = Clock::now();
+        skip = build_skip_table(g);
+        r.skip_table_ms = elapsed(ts);
+        r.structure_ms += r.skip_table_ms;
+        r.skip_supported_cells = skip.supported_cells;
     }
-    r.backend_wall_ms = elapsed(t0);
+    // c(x) = 0: the same field = 0, valid = 0 that eval_one gives, without the 27-cell search
+    auto one_skip = [&](int i){
+        if(!has_support(skip, qs[i], g.p)){
+            r.field[i] = 0;
+            r.valid[i] = 0;
+            return;
+        }
+        one(i);
+    };
 
-    profile_threads(o, n, one, cost, r);
+    // timed repetitions for one evaluator; the skip test is chosen once outside the loop, so timed(one, cost)
+    // has no added runtime branch
+    auto timed = [&](auto&& eval, auto&& cost){
+        const auto t0 = Clock::now();
+        for(int rep = -o.warmup; rep < o.repeat; rep++){
+            double estimate_ms = 0, group_ms = 0, evaluate_ms = 0;
+            const auto t = Clock::now();
+            if(o.mode == "serial"){
+                for(int i = 0; i < n; i++)
+                    eval(i);
+            }
+            else if(o.mode == "omp-static"){
+                // equal query counts per thread, decided before the loop
+#pragma omp parallel for schedule(static)
+                for(int i = 0; i < n; i++)
+                    eval(i);
+            }
+            else if(o.mode == "omp-dynamic"){
+                // threads take the next chunk when they finish, absorbing uneven c(x)
+#pragma omp parallel for schedule(dynamic, o.chunk)
+                for(int i = 0; i < n; i++)
+                    eval(i);
+            }
+            else if(o.mode == "omp-guided"){
+                // large chunks first, shrinking towards o.chunk
+#pragma omp parallel for schedule(guided, o.chunk)
+                for(int i = 0; i < n; i++)
+                    eval(i);
+            }
+            else if(o.mode == "omp-cost"){
+                // contiguous ranges of equal estimated work (cpu_schedule.hpp)
+                cost_static_repetition(n, r.actual_threads, cost, eval, schedule, estimate_ms, group_ms, evaluate_ms,
+                                       o.cost_overhead);
+            }
+            else
+                throw std::runtime_error("invalid CPU mode");
+            const double ms = elapsed(t);
+
+            if(rep >= 0){
+                r.evaluate.push_back(o.mode == "omp-cost" ? evaluate_ms : ms);
+                r.core.push_back(ms);
+                r.estimate.push_back(estimate_ms);
+                r.group.push_back(group_ms);
+            }
+        }
+        r.backend_wall_ms = elapsed(t0);
+
+        profile_threads(o, n, eval, cost, r);
+    };
+    if(skip_empty)
+        timed(one_skip, cost);
+    else
+        timed(one, cost);
+
+    // outside timing: how many queries the table skipped
+    if(skip_empty)
+        for(int i = 0; i < n; i++)
+            r.skip_skipped_queries += has_support(skip, qs[i], g.p) ? 0 : 1;
     return r;
 }
 

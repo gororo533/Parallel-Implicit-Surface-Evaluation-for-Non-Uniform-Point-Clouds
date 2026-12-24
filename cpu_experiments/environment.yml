@@ -1,0 +1,13 @@
+# CPU environment: Python packages and CMake. The compiler is the system g++ (13.3, with OpenMP and AVX2).
+name: imls-cpu
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - cmake>=3.24,<4
+  - make
+  - numpy>=1.24,<2.4
+  - matplotlib>=3.7,<4
+  - plyfile>=1.0,<2
+  - pytest>=7,<10

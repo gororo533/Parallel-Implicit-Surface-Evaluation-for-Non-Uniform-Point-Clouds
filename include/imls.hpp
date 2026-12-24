@@ -75,6 +75,10 @@ struct Options{
     std::string grid = "uniform", kernel = "scalar", order = "input";
     float subdiv_target = 32.f;
     int subdiv_max = 4, subdiv_fixed = 0;
+    // CPU: "cell" writes queries with c(x) = 0 as invalid without a search (cpu_skip.hpp); "none" = original
+    std::string skip_empty = "none";
+    // omp-cost: per-query work that does not depend on c(x), in candidate-test units (--cost-overhead)
+    long long cost_overhead = 16;
 };
 
 struct CpuDiag{
@@ -93,6 +97,9 @@ struct Output{
     double context_ms = 0, allocation_ms = 0, h2d_ms = 0, d2h_ms = 0, backend_wall_ms = 0, structure_ms = 0, order_ms = 0;
     std::vector<int> variant_costs, exec_order;
     CpuDiag diag;
+    // --skip-empty cell: table build time (also in structure_ms), padded cells with support, queries skipped
+    double skip_table_ms = 0;
+    long long skip_supported_cells = 0, skip_skipped_queries = 0;
     // cuda-cell: number of grid cells that hold at least one query
     int active_cells = 0;
     // --profile-threads: per repetition, per thread (separate pass; see thread_profile.hpp)

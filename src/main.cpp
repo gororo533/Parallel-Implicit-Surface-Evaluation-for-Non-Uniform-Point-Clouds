@@ -77,6 +77,8 @@ void help() {
     "--lane-work 32 --block-threshold 8192 (cuda-multi: candidates per lane; c(x) served by a whole block)\n"
     "CPU ablation: --grid uniform|adaptive --kernel scalar|soa|simd --order input|morton\n"
     "  --subdiv-target 32 (points per sub-cell) --subdiv-max 4 --subdiv-fixed 0 (s>0 forces s for every cell)\n"
+    "  --skip-empty none|cell (cell: queries with no point in their 27 cells are written invalid without a search)\n"
+    "--cost-overhead 16 (omp-cost: per-query work added to c(x) when splitting by estimated work, >= 1)\n"
     "--out results/run  (writes _field.bin, _valid.bin, _cost.bin, _metrics.json)\n"
     "--features (build capabilities); --device-info (GPU runtime readiness); --version; --help\n";
 }
@@ -100,7 +102,8 @@ Options parse(int argc,char**argv) {
     else if(k=="--max-cells")o.max_cells=integer(v);
     else if(k=="--grid")o.grid=v;else if(k=="--kernel")o.kernel=v;else if(k=="--order")o.order=v;
     else if(k=="--subdiv-target")o.subdiv_target=real(v);else if(k=="--subdiv-max")o.subdiv_max=integer(v);
-    else if(k=="--subdiv-fixed")o.subdiv_fixed=integer(v);else throw std::runtime_error("unknown option "+k);
+    else if(k=="--subdiv-fixed")o.subdiv_fixed=integer(v);else if(k=="--skip-empty")o.skip_empty=v;
+    else if(k=="--cost-overhead")o.cost_overhead=integer(v);else throw std::runtime_error("unknown option "+k);
   }
   std::vector<std::string> modes={"serial","omp-static","omp-dynamic","omp-guided","omp-cost",
                                   "cuda","cuda-warp","cuda-binned","cuda-adaptive","cuda-multi","cuda-cell"};
@@ -111,6 +114,9 @@ Options parse(int argc,char**argv) {
      ||!(o.subdiv_target>0)||o.subdiv_max<1||o.subdiv_max>16||o.subdiv_fixed<0||o.subdiv_fixed>16)
     throw std::runtime_error("invalid CPU variant options; see --help");
   if(o.mode.rfind("cuda",0)==0&&cpu_variant(o))throw std::runtime_error("--grid/--kernel/--order apply to CPU modes only");
+  if(o.cost_overhead<1)throw std::runtime_error("--cost-overhead must be >= 1");
+  if(o.skip_empty!="none"&&o.skip_empty!="cell")throw std::runtime_error("invalid --skip-empty; see --help");
+  if(o.mode.rfind("cuda",0)==0&&o.skip_empty!="none")throw std::runtime_error("--skip-empty applies to CPU modes only");
   if(o.gpu_layout!="sorted"&&o.gpu_layout!="indexed"&&o.gpu_layout!="soa"&&o.gpu_layout!="soa4"&&o.gpu_layout!="indexed-soa")
     throw std::runtime_error("invalid --gpu-layout; see --help");
   if(o.gpu_order!="input"&&o.gpu_order!="cell")throw std::runtime_error("invalid --gpu-order; see --help");
@@ -194,7 +200,7 @@ try {
   j<<"{\n\"schema_version\":2,\"software_version\":"<<quote(IMLS_VERSION)<<",\n\"mode\":"<<quote(o.mode)<<",\"points_path\":"<<quote(o.points)<<",\"queries_path\":"<<quote(o.queries)
    <<",\"n_points\":"<<points.size()<<",\"n_queries\":"<<queries.size()<<",\"valid_count\":"<<valid<<",\"valid_ratio\":"<<double(valid)/queries.size()
    <<",\n\"parameters\":{\"radius\":"<<o.radius<<",\"sigma\":"<<o.sigma<<",\"eps\":"<<o.eps<<",\"min_neighbors\":"<<o.min_neighbors
-   <<",\"threads_requested\":"<<o.threads<<",\"threads_actual\":"<<r.actual_threads<<",\"chunk\":"<<o.chunk<<",\"block\":"<<o.block
+   <<",\"threads_requested\":"<<o.threads<<",\"threads_actual\":"<<r.actual_threads<<",\"chunk\":"<<o.chunk<<",\"cost_overhead\":"<<o.cost_overhead<<",\"block\":"<<o.block
    <<",\"bin_low\":"<<o.bin_low<<",\"bin_high\":"<<o.bin_high<<",\"warp_threshold\":"<<o.warp_threshold<<",\"repeat\":"<<o.repeat<<",\"warmup\":"<<o.warmup<<",\"device_index\":"<<o.device<<",\"gpu_layout\":"<<quote(gpu?o.gpu_layout:"n/a")
    <<",\"gpu_order\":"<<quote(gpu?o.gpu_order:"n/a")<<",\"cell_stage\":"<<quote(o.mode=="cuda-cell"?o.cell_stage:"n/a")<<",\"cell_chunk\":"<<o.cell_chunk<<",\"gpu_streams\":"<<quote(gpu?o.gpu_streams:"n/a")<<",\"lane_work\":"<<o.lane_work<<",\"block_threshold\":"<<o.block_threshold<<"},"
    <<"\n\"cpu_variant\":{\"active\":"<<(cpu_variant(o)?"true":"false")<<",\"grid\":"<<quote(o.grid)<<",\"kernel\":"<<quote(o.kernel)<<",\"order\":"<<quote(o.order)
@@ -202,7 +208,8 @@ try {
    <<",\"cost_semantics\":"<<quote(r.variant_costs.empty()?"original 27-cell candidates":"candidates tested by this variant")
    <<",\"candidates_total\":"<<r.diag.candidates<<",\"original_candidates_total\":"<<base_total<<",\"ranges_total\":"<<r.diag.ranges
    <<",\"culled_total\":"<<r.diag.culled<<",\"subdivided_cells\":"<<r.diag.subdivided_cells<<",\"subcells\":"<<r.diag.subcells
-   <<",\"subdivided_point_fraction\":"<<r.diag.subdivided_point_fraction<<"},"
+   <<",\"subdivided_point_fraction\":"<<r.diag.subdivided_point_fraction<<",\"skip_empty\":"<<quote(o.skip_empty)
+   <<",\"skipped_queries\":"<<r.skip_skipped_queries<<",\"skip_table_ms\":"<<r.skip_table_ms<<"},"
    <<"\n\"grid\":{\"dims\":["<<grid.p.nx<<','<<grid.p.ny<<','<<grid.p.nz<<"],\"cells\":"<<grid.offsets.size()-1<<",\"bytes\":"<<(grid.offsets.size()+grid.ids.size())*sizeof(int)<<"},"
    <<"\n\"device\":"<<quote(r.device)<<",\"cuda_runtime\":"<<r.runtime_version<<",\"cuda_driver\":"<<r.driver_version<<",\"sm_count\":"<<r.sm_count<<",\"compute_major\":"<<r.compute_major<<",\"compute_minor\":"<<r.compute_minor
    <<",\n\"timing_ms\":{\"input\":"<<input_ms<<",\"index\":"<<index_ms<<",\"context\":"<<r.context_ms<<",\"allocation\":"<<r.allocation_ms

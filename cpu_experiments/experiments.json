@@ -1,0 +1,113 @@
+{
+  "cores": [0, 1, 2, 3, 4, 5],
+  "time_budget_ms": 500,
+  "repeat": [3, 15],
+  "warmup": 1,
+  "cost_overhead": 5,
+  "tolerance": {"atol": 2e-5, "rtol": 2e-4},
+
+  "schedules": {"serial": "serial", "static": "omp-static", "dynamic": "omp-dynamic", "guided": "omp-guided", "cost": "omp-cost"},
+  "optimizations": {
+    "K": ["--skip-empty", "cell"],
+    "S": ["--kernel", "simd"],
+    "G": ["--grid", "adaptive", "--subdiv-max", "4", "--subdiv-target", "16"],
+    "O": ["--order", "morton"]
+  },
+  "simd_subdiv_target": 64,
+  "chunk": {"scalar": {"near": 16, "grid": 256}, "simd": {"near": 1, "grid": 256}},
+
+  "models": {
+    "synthetic": ["sphere", "torus"],
+    "hotspot":   ["sphere", "torus"],
+    "pcpnet":    ["Boxy_smooth100k", "Cup33100k", "Cup34100k", "Liberty100k", "armadillo100k", "boxunion2100k", "boxunion_uniform100k", "bunny100k",
+                  "column100k", "column_head100k", "cylinder100k", "dragon_xyzrgb100k", "fandisk100k", "flower100k", "galera100k", "icosahedron100k",
+                  "netsuke100k", "pipe100k", "pipe_curve100k", "sphere100k", "star_halfsmooth100k", "star_sharp100k", "star_smooth100k", "tortuga100k"],
+    "pcpnet_6":  ["bunny100k", "armadillo100k", "fandisk100k", "netsuke100k", "Liberty100k", "column100k"],
+    "stanford":  ["armadillo", "bunny", "dragon", "happy_buddha", "lucy", "xyzrgb_dragon", "xyzrgb_statuette"]
+  },
+
+  "experiments": {
+    "chunk": {
+      "about": "dynamic and guided chunk size 1, 16, 256, used to choose the chunk table",
+      "methods": ["serial", "dynamic@1", "dynamic@16", "dynamic@256", "guided@1", "guided@16", "guided@256",
+                  "serial+S", "dynamic@1+S", "dynamic@16+S", "dynamic@256+S", "guided@1+S", "guided@16+S", "guided@256+S"],
+      "inputs": [
+        {"data": "synthetic", "clouds": ["uniform", "gradient", "clustered", "skewed"], "queries": ["near", "grid64"], "radius": 0.08},
+        {"data": "pcpnet_6", "clouds": ["uniform", "gradient"], "queries": ["near", "grid64"], "radius": 0.08}
+      ]
+    },
+    "benchmark": {
+      "about": "four schedules and SIMD on the 360 inputs of the GPU benchmark",
+      "methods": ["serial", "static", "dynamic", "guided", "cost", "serial+S", "dynamic+S"],
+      "profile_threads": true,
+      "inputs": [
+        {"data": "synthetic", "clouds": ["uniform", "gradient", "clustered", "skewed"], "queries": ["near", "grid64"], "radius": 0.08},
+        {"data": "pcpnet", "clouds": ["uniform", "gradient", "striped", "noise_1e-2", "noise_5e-2", "noise_1e-1"], "queries": ["near", "grid64"], "radius": 0.08},
+        {"data": "stanford", "clouds": ["n100k"], "queries": ["near", "grid64", "grid128"], "radius": 0.08},
+        {"data": "stanford", "clouds": ["n500k"], "queries": ["near", "grid64"], "radius": 0.0358},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["near", "grid64", "grid256"], "radius": 0.0179}
+      ]
+    },
+    "order": {
+      "about": "the near-surface queries of the benchmark sorted along a Morton curve",
+      "methods": ["serial", "static", "dynamic", "guided", "cost"],
+      "inputs": [
+        {"data": "synthetic", "clouds": ["uniform", "gradient", "clustered", "skewed"], "queries": ["near"], "radius": 0.08, "sort": true},
+        {"data": "pcpnet", "clouds": ["uniform", "gradient", "striped", "noise_1e-2", "noise_5e-2", "noise_1e-1"], "queries": ["near"], "radius": 0.08, "sort": true},
+        {"data": "stanford", "clouds": ["n100k"], "queries": ["near"], "radius": 0.08, "sort": true},
+        {"data": "stanford", "clouds": ["n500k"], "queries": ["near"], "radius": 0.0358, "sort": true},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["near"], "radius": 0.0179, "sort": true}
+      ]
+    },
+    "factorial": {
+      "about": "all 16 combinations of K, S, G and O, serial and dynamic, on 16 PCPNet clouds",
+      "methods": ["serial", "serial+K", "serial+S", "serial+G", "serial+O", "serial+SK", "serial+GK", "serial+OK", "serial+GS", "serial+SO",
+                  "serial+GO", "serial+GSK", "serial+SOK", "serial+GOK", "serial+GSO", "serial+GSOK",
+                  "dynamic", "dynamic+K", "dynamic+S", "dynamic+G", "dynamic+O", "dynamic+SK", "dynamic+GK", "dynamic+OK", "dynamic+GS", "dynamic+SO",
+                  "dynamic+GO", "dynamic+GSK", "dynamic+SOK", "dynamic+GOK", "dynamic+GSO", "dynamic+GSOK"],
+      "inputs": [
+        {"data": "pcpnet", "models": ["pipe100k", "sphere100k", "Liberty100k", "dragon_xyzrgb100k"], "clouds": ["uniform"], "queries": ["near", "grid64"], "radius": 0.08},
+        {"data": "pcpnet", "models": ["cylinder100k", "Cup34100k", "icosahedron100k", "sphere100k", "Liberty100k", "armadillo100k"], "clouds": ["striped"], "queries": ["near", "grid64"], "radius": 0.08},
+        {"data": "pcpnet", "models": ["column_head100k", "boxunion2100k", "galera100k", "star_halfsmooth100k", "bunny100k", "netsuke100k"], "clouds": ["gradient"], "queries": ["near", "grid64"], "radius": 0.08}
+      ]
+    },
+    "hotspot": {
+      "about": "controlled imbalance: a share alpha of the points in one spot",
+      "methods": ["serial", "static", "dynamic", "guided", "cost", "serial+S", "dynamic+S"],
+      "inputs": [
+        {"data": "hotspot", "clouds": ["alpha0.00", "alpha0.20", "alpha0.40", "alpha0.60", "alpha0.80", "alpha0.95"], "queries": ["near", "grid64"], "radius": 0.08}
+      ]
+    },
+    "density": {
+      "about": "Stanford models resampled in three more ways (uniform is in the benchmark)",
+      "methods": ["serial", "static", "dynamic", "guided", "cost", "serial+S", "dynamic+S"],
+      "inputs": [
+        {"data": "stanford", "clouds": ["n100k_gradient", "n100k_clustered", "n100k_skewed"], "queries": ["near", "grid64"], "radius": 0.08}
+      ]
+    },
+    "reconstruction": {
+      "about": "reconstruction grids of the GPU experiment, sigma = r/2; the two mesh inputs also with sigma = r/4",
+      "methods": ["serial", "dynamic", "dynamic+S"],
+      "inputs": [
+        {"data": "pcpnet", "clouds": ["uniform", "gradient", "striped", "noise_5e-2"], "queries": ["grid128"], "radius": 0.08},
+        {"data": "synthetic", "clouds": ["uniform", "gradient", "clustered", "skewed"], "queries": ["grid128"], "radius": 0.08},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["grid256"], "radius": 0.0179},
+        {"data": "pcpnet", "models": ["bunny100k"], "clouds": ["gradient"], "queries": ["grid128"], "radius": 0.08, "sigma_ratio": 0.25},
+        {"data": "stanford", "models": ["dragon"], "clouds": ["n2m"], "queries": ["grid256"], "radius": 0.0179, "sigma_ratio": 0.25}
+      ]
+    },
+    "scaling": {
+      "about": "T = 1..6 with free clock (turbo) and with the clock held low by loading all cores first (iso)",
+      "methods": ["dynamic", "dynamic+S"],
+      "threads": [1, 2, 3, 4, 5, 6],
+      "repeat": {"dynamic": 3, "dynamic+S": 10},
+      "preload_s": 20,
+      "cooldown_s": 15,
+      "inputs": [
+        {"data": "pcpnet", "models": ["bunny100k"], "clouds": ["gradient"], "queries": ["grid128"], "radius": 0.08},
+        {"data": "pcpnet", "models": ["Liberty100k"], "clouds": ["uniform"], "queries": ["grid128"], "radius": 0.08},
+        {"data": "stanford", "models": ["dragon", "lucy"], "clouds": ["n100k"], "queries": ["grid128"], "radius": 0.08}
+      ]
+    }
+  }
+}

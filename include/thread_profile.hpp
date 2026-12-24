@@ -26,7 +26,7 @@ void profile_threads(const Options& o, int n, One&& one, Cost&& cost, Output& r)
     if(o.mode == "omp-cost"){
         std::vector<long long> prefix(n + 1, 0);
         for(int k = 0; k < n; k++)
-            prefix[k + 1] = prefix[k] + candidates_of[k] + kQueryOverhead;
+            prefix[k + 1] = prefix[k] + candidates_of[k] + o.cost_overhead;
         cost_bounds(prefix, n, threads, bounds);
     }
     else{

@@ -53,6 +53,23 @@ def test_independent_reference(exe, tmp_path, mode):
     assert len(metrics["timing_ms"]["core"]["samples"]) == 2
 
 
+@pytest.mark.parametrize("mode", ["serial", "omp-dynamic", "omp-cost"])
+@pytest.mark.parametrize("variant", range(16))
+def test_cpu_optimizations(exe, tmp_path, mode, variant):
+    """Every combination of the CPU optimizations K (skip empty queries), S (AVX2), G (adaptive grid), O (Morton order)."""
+    flags = [["--skip-empty", "cell"], ["--kernel", "simd"], ["--grid", "adaptive", "--subdiv-target", "1"], ["--order", "morton"]]
+    more = [f for bit, f in enumerate(flags) if variant >> bit & 1 for f in f] + ["--cost-overhead", "5", "--chunk", "4"]
+    pts, qs = random_scene()
+    qs[:10] += 5                                # far queries without candidates
+    proc, out = invoke(exe, tmp_path, pts, qs, mode, ["--radius", ".13", "--sigma", ".065"] + more)
+    assert proc.returncode == 0, proc.stderr
+    expected, valid = brute(pts, qs, .13, .065)
+    np.testing.assert_array_equal(np.fromfile(str(out)+"_valid.bin", dtype="u1"), valid)
+    np.testing.assert_allclose(np.fromfile(str(out)+"_field.bin", dtype="<f4"), expected, atol=2e-6, rtol=2e-4)
+    metrics = json.loads(Path(str(out)+"_metrics.json").read_text())
+    assert metrics["correctness"]["passed"]
+
+
 @pytest.mark.parametrize("minimum", [1, 2, 4])
 def test_radius_boundary_empty_and_far_queries(exe, tmp_path, minimum):
     pts = np.array([[0,0,0,0,0,1], [0,0,.5,0,0,1], [0,0,-.5,0,0,1]], dtype=np.float32)

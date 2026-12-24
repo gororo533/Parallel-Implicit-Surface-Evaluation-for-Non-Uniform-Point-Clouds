@@ -34,6 +34,27 @@ All methods share the same grid index, queries and FP32 formula, so time differe
 
 The exact flags of each method are in [`gpu_experiments/experiments.json`](gpu_experiments/experiments.json). The program also keeps two methods from our proposal, `cuda-binned` and `cuda-adaptive`. They group queries of similar cost, which gave no gain (0.98×), and they are not used in the experiments. Note that `cuda-adaptive` is not the adaptive-lanes method.
 
+### CPU methods
+
+The CPU loops over the queries with an OpenMP `parallel for`. We compare four schedules and four optimizations of the work per query.
+
+| Schedule | `--mode` | Mapping |
+|---|---|---|
+| serial (reference) | `serial` | One thread. |
+| static | `omp-static` | Each thread gets one fixed block of queries. |
+| dynamic | `omp-dynamic` | Threads take the next chunk of queries when they finish (chunk 16 or 256, see below). |
+| guided | `omp-guided` | Like dynamic, but the chunks start large and shrink. |
+| cost | `omp-cost` | Counts c(x) first and cuts the queries into one block of equal estimated work per thread. |
+
+| Optimization | Flags | Effect |
+|---|---|---|
+| K: skip empty queries | `--skip-empty cell` | A query whose 27 cells hold no point is written invalid without a search. |
+| S: SoA + AVX2 | `--kernel simd` | Separate coordinate arrays; eight candidates per AVX2 instruction with a masked tail. |
+| G: adaptive grid | `--grid adaptive` | Splits a crowded cell into up to 4³ sub-cells and skips those that miss the query ball. |
+| O: Morton order | `--order morton` | Evaluates the queries along a Morton curve for cache reuse. |
+
+The exact flags are in [`cpu_experiments/experiments.json`](cpu_experiments/experiments.json).
+
 ## Repository layout
 
 ```
@@ -41,6 +62,7 @@ include/, src/        IMLS core, grid index, OpenMP and CUDA (src/cuda.cu) backe
 tests/                all backends against an independent NumPy reference
 data_prep/            download and generate every input of the experiments
 gpu_experiments/      environment, build, experiment runner, summary and mesh reconstruction for the RTX 2080 Ti
+cpu_experiments/      environment, build, experiment runner and summary for the six performance cores of a laptop CPU
 docs/figures/         figures of this README
 ```
 
@@ -106,6 +128,33 @@ build/gpu/imls_bench --points data/pcpnet/bunny100k/gradient.bin --queries data/
 
 Point files are headerless little-endian float32 records `x y z nx ny nz`, and query files are `x y z`. The program writes `run_metrics.json` (times), `run_field.bin`, `run_valid.bin` and `run_cost.bin` (c(x)).
 
+## Running the CPU experiments
+
+Requirements: Linux, an x86-64 CPU with AVX2, `g++` with OpenMP, and conda. The scripts use cores 0–5 (the six performance cores of an Intel Core Ultra 7 255H); change `cores` in `cpu_experiments/experiments.json` for another CPU. The data are the same as for the GPU (step 2 above).
+
+```bash
+conda env create -f cpu_experiments/environment.yml
+conda activate imls-cpu
+bash cpu_experiments/setup.sh                                  # builds build/cpu; TEST=1 also runs the tests
+python cpu_experiments/run_experiments.py --list               # all experiments
+python cpu_experiments/run_experiments.py hotspot --limit 2    # short check with two inputs
+python cpu_experiments/run_experiments.py all                  # everything, about 5 hours
+python cpu_experiments/summarize.py                            # results/cpu/SUMMARY.md and fig_cpu.png
+```
+
+| Experiment | Inputs | Purpose |
+|---|---:|---|
+| `chunk` | 40 | chunk size of dynamic and guided |
+| `benchmark` | 360 | four schedules and SIMD on the inputs of the GPU benchmark |
+| `order` | 173 | the same near-surface queries sorted in spatial (Morton) order |
+| `factorial` | 32 | all 16 combinations of K, S, G and O |
+| `hotspot` | 24 | controlled imbalance |
+| `density` | 42 | Stanford models with three more kinds of sampling |
+| `reconstruction` | 113 | 128³ and 256³ grids of the GPU experiment |
+| `scaling` | 4 | T = 1…6 with a free clock and with the clock held low |
+
+Every method first runs once to estimate its time and then repeats as often as fits in about 0.5 s (3 to 15 times); we keep the median. The base serial run comes first on each input, and the order of the other methods rotates from input to input, so no method always runs in the same power state. The clock of the used cores is logged during every run, because six busy cores run slower than one. Every field is compared with the serial field (equal validity masks, |Δf| ≤ 2·10⁻⁵ + 2·10⁻⁴|f|). Results go to `results/cpu/`, and the same command resumes an interrupted run.
+
 ## Results
 
 Setup: RTX 2080 Ti (11 GB), CUDA 12.8, driver 570, Ubuntu 24.04, g++ 13.3. The data are synthetic shapes, 24 PCPNet shapes and 7 Stanford scans with 100k to 2M points. We use r = 0.08·√(10⁵/N) and σ = r/2 unless stated. Times are the median of repeated runs and cover scheduling, evaluation and write-back, but not file I/O or index building. **Speedup is relative to the 1 thread/query baseline on the same GPU**, as the geometric mean over inputs.
@@ -164,7 +213,20 @@ Plain OpenMP is not the fastest CPU version. Against the CPU version with AVX2, 
 
 ### CPU
 
-On six cores of a laptop CPU, OpenMP dynamic scheduling is the best schedule (5.52× over serial on near-surface queries), and AVX2 makes each query about 5× cheaper. Together they reach 24× (grid) and 37× (near-surface) over serial.
+Setup: Intel Core Ultra 7 255H laptop, 6 performance cores (T = 6), g++ 13.3 with `-O3 -ffp-contract=off` (AVX2 for S). **Speedup is relative to the serial run on the same input**, as the geometric mean over inputs.
+
+| Schedule | near-surface (173) | near-surface, Morton order (173) | grid (187) |
+|---|---:|---:|---:|
+| static | 4.76× | 3.98× | 3.21× |
+| dynamic | 5.00× | **5.18×** | **5.25×** |
+| guided | **5.10×** | 4.35× | 4.13× |
+| cost | 4.47× | 4.33× | 4.66× |
+| dynamic + SIMD | **38.3×** | | **34.5×** |
+
+- **Order, not density, decides when the schedule matters.** Near-surface queries are in random order, so every static block gets a mix of dense and sparse queries; even at a hot-spot Gini index of 0.93 static keeps 0.74–0.82 efficiency. Grid queries are in spatial order, so a dense region lands in one block: static falls from 0.67 to 0.25 efficiency as the hot spot grows, while dynamic stays at 0.85–0.92.
+- **The rest is the clock.** Dynamic reaches a median efficiency of 0.89 with all threads equally busy. Six busy cores run at about 4.2 GHz instead of 4.7 GHz for one; adjusted for the measured clock the efficiency is 0.98. With the clock held low on all cores, T = 6 gives 6.2× (scalar) and 6.1× (SIMD) instead of 5.3× and 5.5×.
+- **Cheaper queries.** SoA with AVX2 makes each query 4.9–5.4× cheaper. Skipping empty queries does not help, splitting crowded cells helps the scalar code (1.16–1.27×) but hardly SIMD, and Morton order adds 9% on near-surface queries. Over the 360 inputs dynamic + SIMD is 36.3× faster than serial.
+- **Reconstruction.** Dynamic + SIMD needs a median of 164 ms (PCPNet 128³), 107 ms (synthetic 128³) and 582 ms (Stanford 2M, 256³), so shared neighbors on the RTX 2080 Ti is 8.7–17.9× faster than the six laptop cores.
 
 ## Data sources
 
