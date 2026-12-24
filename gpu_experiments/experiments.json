@@ -1,0 +1,148 @@
+{
+  "common_flags": ["--block", "256", "--lane-work", "64", "--block-threshold", "16384"],
+  "warm_ms": 600,
+  "tolerance": {"atol": 2e-5, "rtol": 2e-4},
+
+  "methods": {
+    "thread":         {"mode": "cuda",        "flags": ["--gpu-layout", "sorted"]},
+    "warp":           {"mode": "cuda-warp",   "flags": ["--gpu-layout", "soa"]},
+    "multi":          {"mode": "cuda-multi",  "flags": ["--gpu-layout", "soa"]},
+    "cell":           {"mode": "cuda-cell",   "flags": ["--gpu-layout", "soa", "--cell-stage", "shared", "--cell-chunk", "8"]},
+
+    "warp_base":      {"mode": "cuda-warp",   "flags": ["--gpu-layout", "sorted"]},
+    "multi_base":     {"mode": "cuda-multi",  "flags": ["--gpu-layout", "sorted"]},
+    "cell_base":      {"mode": "cuda-cell",   "flags": ["--gpu-layout", "sorted"]},
+    "cell_tile":      {"mode": "cuda-cell",   "flags": ["--gpu-layout", "sorted", "--cell-stage", "shared"]},
+    "cell_tile_split":{"mode": "cuda-cell",   "flags": ["--gpu-layout", "sorted", "--cell-stage", "shared", "--cell-chunk", "8"]},
+
+    "cpu":            {"mode": "omp-dynamic", "flags": ["--threads", "10"], "repeat": 3, "warmup": 1},
+    "cpu_opt":        {"mode": "omp-dynamic", "flags": ["--threads", "10", "--grid", "adaptive", "--kernel", "simd", "--order", "morton"], "repeat": 3, "warmup": 1}
+  },
+
+  "models": {
+    "synthetic": ["sphere", "torus"],
+    "hotspot":   ["sphere", "torus"],
+    "pcpnet":    ["Boxy_smooth100k", "Cup33100k", "Cup34100k", "Liberty100k", "armadillo100k", "boxunion2100k", "boxunion_uniform100k", "bunny100k",
+                  "column100k", "column_head100k", "cylinder100k", "dragon_xyzrgb100k", "fandisk100k", "flower100k", "galera100k", "icosahedron100k",
+                  "netsuke100k", "pipe100k", "pipe_curve100k", "sphere100k", "star_halfsmooth100k", "star_sharp100k", "star_smooth100k", "tortuga100k"],
+    "pcpnet_8":  ["bunny100k", "Cup33100k", "Liberty100k", "armadillo100k", "fandisk100k", "cylinder100k", "netsuke100k", "star_sharp100k"],
+    "stanford":  ["armadillo", "bunny", "dragon", "happy_buddha", "lucy", "xyzrgb_dragon", "xyzrgb_statuette"]
+  },
+
+  "experiments": {
+    "benchmark": {
+      "about": "four final methods on 360 inputs",
+      "methods": ["thread", "warp", "multi", "cell"],
+      "inputs": [
+        {"data": "synthetic", "clouds": ["uniform", "gradient", "clustered", "skewed"], "queries": ["near", "grid64"], "radius": 0.08, "repeat": 7, "warmup": 2},
+        {"data": "pcpnet", "clouds": ["uniform", "gradient", "striped", "noise_1e-2", "noise_5e-2", "noise_1e-1"], "queries": ["near", "grid64"], "radius": 0.08, "repeat": 7, "warmup": 2},
+        {"data": "stanford", "clouds": ["n100k"], "queries": ["near", "grid64", "grid128"], "radius": 0.08, "repeat": 7, "warmup": 2},
+        {"data": "stanford", "clouds": ["n500k"], "queries": ["near", "grid64"], "radius": 0.0358, "repeat": 7, "warmup": 2},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["near", "grid64", "grid256"], "radius": 0.0179, "repeat": 7, "warmup": 2}
+      ]
+    },
+    "ablation": {
+      "about": "optimization steps of each method on the same 360 inputs",
+      "methods": ["thread", "warp_base", "warp", "multi_base", "multi", "cell_base", "cell_tile", "cell_tile_split", "cell"],
+      "inputs": "benchmark"
+    },
+    "hotspot": {
+      "about": "controlled imbalance: a share alpha of the points in one spot",
+      "methods": ["thread", "warp", "multi", "cell"],
+      "inputs": [
+        {"data": "hotspot", "clouds": ["alpha0.00", "alpha0.20", "alpha0.40", "alpha0.60", "alpha0.80", "alpha0.95"], "queries": ["near", "grid64"], "radius": 0.08, "repeat": 7, "warmup": 2}
+      ]
+    },
+    "density": {
+      "about": "Stanford models resampled in four ways",
+      "methods": ["thread", "warp", "multi", "cell"],
+      "inputs": [
+        {"data": "stanford", "clouds": ["n100k", "n100k_gradient", "n100k_clustered", "n100k_skewed"], "queries": ["near", "grid64"], "radius": 0.08, "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n100k", "n100k_gradient", "n100k_clustered", "n100k_skewed"], "queries": ["grid128"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n2m", "n2m_gradient", "n2m_clustered", "n2m_skewed"], "queries": ["grid256"], "radius": 0.0179, "repeat": 5, "warmup": 2}
+      ]
+    },
+    "reconstruction": {
+      "about": "reconstruction grids; every GPU field is checked against the OpenMP field",
+      "methods": ["cpu", "thread", "warp", "multi", "cell"],
+      "inputs": [
+        {"data": "pcpnet", "clouds": ["uniform", "gradient", "striped", "noise_5e-2"], "queries": ["grid128"], "radius": 0.08, "sigma_ratio": [0.5, 0.25], "repeat": 5, "warmup": 2},
+        {"data": "synthetic", "clouds": ["uniform", "gradient", "clustered", "skewed"], "queries": ["grid128"], "radius": 0.08, "sigma_ratio": [0.5, 0.25], "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n100k"], "queries": ["grid128"], "radius": 0.08, "sigma_ratio": [0.5, 0.25], "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["grid256"], "radius": 0.0179, "sigma_ratio": [0.5, 0.25], "repeat": 5, "warmup": 2}
+      ]
+    },
+    "sweep_grid": {
+      "about": "grid resolution G = 64, 128, 256",
+      "methods": ["thread", "warp", "multi", "cell"],
+      "inputs": [
+        {"data": "pcpnet", "clouds": ["uniform", "gradient"], "queries": ["grid64", "grid128"], "radius": 0.08, "repeat": 10, "warmup": 3},
+        {"data": "pcpnet", "clouds": ["uniform", "gradient"], "queries": ["grid256"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n100k"], "queries": ["grid64", "grid128"], "radius": 0.08, "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n100k"], "queries": ["grid256"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["grid64"], "radius": 0.0179, "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["grid128", "grid256"], "radius": 0.0179, "repeat": 5, "warmup": 2}
+      ]
+    },
+    "sweep_points": {
+      "about": "cloud size N with r = 0.08 sqrt(1e5 / N), and with r = 0.08 fixed (128^3 grid)",
+      "methods": ["thread", "warp", "multi", "cell"],
+      "inputs": [
+        {"data": "stanford", "clouds": ["n100k"], "queries": ["near"], "radius": 0.08, "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n250k"], "queries": ["near"], "radius": 0.0506, "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n500k"], "queries": ["near"], "radius": 0.0358, "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n1m"], "queries": ["near"], "radius": 0.0253, "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["near"], "radius": 0.0179, "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n100k"], "queries": ["grid256"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n250k"], "queries": ["grid256"], "radius": 0.0506, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n500k"], "queries": ["grid256"], "radius": 0.0358, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n1m"], "queries": ["grid256"], "radius": 0.0253, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["grid256"], "radius": 0.0179, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n100k", "n250k", "n500k"], "queries": ["grid128"], "radius": 0.08, "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n1m"], "queries": ["grid128"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "pcpnet_8", "clouds": ["uniform_n12500", "gradient_n12500", "uniform_n25000", "gradient_n25000", "uniform_n50000", "gradient_n50000", "uniform", "gradient"], "queries": ["grid128"], "radius": 0.08, "repeat": 10, "warmup": 3},
+        {"data": "pcpnet_8", "clouds": ["uniform_n12500", "gradient_n12500"], "queries": ["grid128"], "radius": 0.2263, "repeat": 10, "warmup": 3},
+        {"data": "pcpnet_8", "clouds": ["uniform_n25000", "gradient_n25000"], "queries": ["grid128"], "radius": 0.16, "repeat": 10, "warmup": 3},
+        {"data": "pcpnet_8", "clouds": ["uniform_n50000", "gradient_n50000"], "queries": ["grid128"], "radius": 0.1131, "repeat": 10, "warmup": 3}
+      ]
+    },
+    "sweep_radius": {
+      "about": "radius r = 0.01 ... 0.10",
+      "methods": ["thread", "warp", "multi", "cell"],
+      "inputs": [
+        {"data": "pcpnet_8", "clouds": ["uniform", "gradient"], "queries": ["near", "grid128"], "radius": [0.01, 0.02, 0.04, 0.06, 0.08, 0.1], "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n100k", "n100k_gradient"], "queries": ["near", "grid128"], "radius": [0.01, 0.02, 0.04, 0.06, 0.08, 0.1], "repeat": 10, "warmup": 3},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["grid256"], "radius": [0.01, 0.02], "repeat": 5, "warmup": 2},
+        {"data": "stanford", "clouds": ["n2m"], "queries": ["grid256"], "radius": [0.04, 0.06, 0.08, 0.1], "repeat": 3, "warmup": 1}
+      ]
+    },
+    "sweep_queries": {
+      "about": "number of near-surface queries M = 2^12 ... 2^20",
+      "methods": ["thread", "warp", "multi", "cell"],
+      "inputs": [
+        {"data": "stanford", "models": ["dragon"], "clouds": ["n2m"], "queries": ["near_m4096", "near_m16384", "near_m65536", "near_m262144", "near_m1048576"], "radius": 0.0179, "repeat": 10, "warmup": 3},
+        {"data": "pcpnet", "models": ["Cup33100k", "Liberty100k"], "clouds": ["uniform", "gradient"], "queries": ["near_m4096", "near_m16384", "near_m65536", "near_m262144", "near_m1048576"], "radius": 0.08, "repeat": 10, "warmup": 3}
+      ]
+    },
+    "cpu_reference": {
+      "about": "GPU methods against OpenMP and against the fastest CPU version (AVX2, adaptive grid, Morton order), T = 10",
+      "methods": ["cpu", "cpu_opt", "thread", "warp", "multi", "cell"],
+      "inputs": [
+        {"data": "stanford", "models": ["bunny", "dragon"], "clouds": ["n100k"], "queries": ["grid64", "grid128", "grid256"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "models": ["bunny", "dragon"], "clouds": ["n2m"], "queries": ["grid64", "grid128", "grid256"], "radius": 0.0179, "repeat": 5, "warmup": 2},
+        {"data": "pcpnet", "models": ["Liberty100k"], "clouds": ["uniform"], "queries": ["grid64", "grid128", "grid256"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "pcpnet", "models": ["Cup33100k"], "clouds": ["gradient"], "queries": ["grid64", "grid128", "grid256"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "models": ["dragon"], "clouds": ["n100k"], "queries": ["near"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "models": ["dragon"], "clouds": ["n250k"], "queries": ["near", "grid256"], "radius": 0.0506, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "models": ["dragon"], "clouds": ["n500k"], "queries": ["near", "grid256"], "radius": 0.0358, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "models": ["dragon"], "clouds": ["n1m"], "queries": ["near", "grid256"], "radius": 0.0253, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "models": ["dragon"], "clouds": ["n2m"], "queries": ["near"], "radius": 0.0179, "repeat": 5, "warmup": 2},
+        {"data": "stanford", "models": ["dragon"], "clouds": ["n250k", "n500k", "n1m"], "queries": ["grid128"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "pcpnet", "models": ["Cup33100k"], "clouds": ["gradient_n12500", "gradient_n25000", "gradient_n50000"], "queries": ["grid128"], "radius": 0.08, "repeat": 5, "warmup": 2},
+        {"data": "pcpnet", "models": ["Cup33100k"], "clouds": ["gradient_n12500"], "queries": ["grid128"], "radius": 0.2263, "repeat": 5, "warmup": 2},
+        {"data": "pcpnet", "models": ["Cup33100k"], "clouds": ["gradient_n25000"], "queries": ["grid128"], "radius": 0.16, "repeat": 5, "warmup": 2},
+        {"data": "pcpnet", "models": ["Cup33100k"], "clouds": ["gradient_n50000"], "queries": ["grid128"], "radius": 0.1131, "repeat": 5, "warmup": 2}
+      ]
+    }
+  }
+}

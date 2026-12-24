@@ -1,0 +1,17 @@
+# RTX 2080 Ti environment: Python packages and the CUDA 12.8 compiler (needs an NVIDIA driver that supports CUDA 12.8).
+name: imls-2080ti
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - cmake>=3.24,<4
+  - make
+  - cuda-version=12.8
+  - cuda-nvcc
+  - cuda-cudart-dev
+  - numpy>=1.24,<2.4
+  - matplotlib>=3.7,<4
+  - scikit-image>=0.21,<0.27
+  - plyfile>=1.0,<2
+  - pytest>=7,<10

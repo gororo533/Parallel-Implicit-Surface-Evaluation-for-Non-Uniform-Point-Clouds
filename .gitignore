@@ -1,0 +1,8 @@
+# Build outputs and Python caches
+build*/
+__pycache__/
+.pytest_cache/
+
+# Downloaded and generated inputs, experiment outputs
+/data/
+/results/
